@@ -7,7 +7,9 @@
 
 Rust and Soroban smart contracts for **Stellar Raise**, a decentralized crowdfunding platform built on the Stellar network.
 
-> **Companion Repository:** The Next.js web application lives at [`stellar-raise/Stellar-raise--frontend`](https://github.com/stellar-raise/Stellar-raise--frontend).
+> **Companion Repositories:**
+> - Frontend Web App: [`stellar-raise/Stellar-raise--frontend`](https://github.com/stellar-raise/Stellar-raise--frontend)
+> - TypeScript SDK: [`stellar-raise/stellar-raise-sdk`](https://github.com/stellar-raise/stellar-raise-sdk) (`@stellar-raise/sdk`)
 
 ---
 

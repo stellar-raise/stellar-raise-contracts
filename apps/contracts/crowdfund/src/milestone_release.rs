@@ -224,7 +224,7 @@ pub fn execute_vote_milestone(
     }
 
     env.storage().persistent().set(&vote_key, &true);
-    env.storage().persistent().extend_ttl(&vote_key, 100, 100);
+    crate::bump_persistent(env, &vote_key);
 
     if approve {
         milestone.yes_weight = milestone
@@ -390,8 +390,10 @@ pub fn execute_release_milestone(
             .ok_or(ContractError::FeeOverflow)?
             .checked_div(10_000)
             .ok_or(ContractError::FeeDivisionByZero)?;
-        token_client.transfer(&env.current_contract_address(), &config.address, &fee);
-        emit_fee_transferred(env, &config.address, fee);
+        if fee > 0 {
+            token_client.transfer(&env.current_contract_address(), &config.address, &fee);
+            emit_fee_transferred(env, &config.address, fee);
+        }
         (
             amount
                 .checked_sub(fee)
@@ -473,7 +475,7 @@ pub fn execute_claim_milestone_refund(
 
     // ── Effects (before interaction) ──────────────────────────────────────
     env.storage().persistent().set(&claim_key, &true);
-    env.storage().persistent().extend_ttl(&claim_key, 100, 100);
+    crate::bump_persistent(env, &claim_key);
 
     let total_raised: i128 = env.storage().instance().get(&DataKey::TotalRaised).unwrap();
     let new_total = total_raised
@@ -531,12 +533,18 @@ pub fn maybe_complete_milestone_schedule(env: &Env) {
         return;
     }
 
-    env.storage()
-        .instance()
-        .set(&DataKey::Status, &Status::Successful);
+    if total_released > 0 {
+        env.storage()
+            .instance()
+            .set(&DataKey::Status, &Status::Successful);
 
-    let nft_contract: Option<Address> = env.storage().instance().get(&DataKey::NFTContract);
-    mint_nfts_in_batch(env, &nft_contract);
+        let nft_contract: Option<Address> = env.storage().instance().get(&DataKey::NFTContract);
+        mint_nfts_in_batch(env, &nft_contract);
+    } else {
+        env.storage()
+            .instance()
+            .set(&DataKey::Status, &Status::Cancelled);
+    }
 
     emit_milestone_schedule_completed(env, total_released, total_rejected);
 }

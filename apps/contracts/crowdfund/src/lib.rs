@@ -888,8 +888,10 @@ impl CrowdfundContract {
                 .checked_div(10_000)
                 .ok_or(ContractError::FeeDivisionByZero)?;
 
-            token_client.transfer(&env.current_contract_address(), &config.address, &fee);
-            emit_fee_transferred(&env, &config.address, fee);
+            if fee > 0 {
+                token_client.transfer(&env.current_contract_address(), &config.address, &fee);
+                emit_fee_transferred(&env, &config.address, fee);
+            }
             (
                 total
                     .checked_sub(fee)

@@ -7,7 +7,7 @@ use soroban_sdk::{
 
 use crate::{
     ContractError, CrowdfundContract, CrowdfundContractClient, MilestoneInput, MilestoneStatus,
-    PlatformConfig,
+    PlatformConfig, Status,
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -215,6 +215,78 @@ fn claim_milestone_refund_succeeds_for_pledge_funded_backer() {
 
     // Previously: NoContributionWeight here too, permanently stranding the
     // pledger's share of the rejected milestone in the contract.
+    client.claim_milestone_refund(&pledger, &0u32);
+    assert!(client.has_claimed_milestone_refund(&0u32, &pledger));
+    assert_eq!(client.total_raised(), 0);
+}
+
+#[test]
+fn release_milestone_with_zero_fee_succeeds() {
+    let goal: i128 = 10_000;
+    let (_env, client, creator) = setup_approved_single_milestone(goal, Some(0));
+
+    client.release_milestone(&creator, &0u32);
+    assert_eq!(
+        client.milestone(&0u32).unwrap().status,
+        MilestoneStatus::Released
+    );
+    assert_eq!(client.total_raised(), 0);
+    assert_eq!(client.status(), Status::Successful);
+}
+
+#[test]
+fn withdraw_with_zero_fee_succeeds() {
+    let (env, token_addr, sac) = make_env();
+    let contract_id = env.register(CrowdfundContract, ());
+    let client = CrowdfundContractClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    let creator = Address::generate(&env);
+    let platform_addr = Address::generate(&env);
+    let deadline = env.ledger().timestamp() + 3_600;
+    let goal: i128 = 5_000;
+
+    client.initialize(
+        &admin,
+        &creator,
+        &token_addr,
+        &goal,
+        &deadline,
+        &1_i128,
+        &Some(PlatformConfig {
+            address: platform_addr.clone(),
+            fee_bps: 0,
+        }),
+        &None,
+        &None,
+        &7,
+    );
+
+    let contributor = Address::generate(&env);
+    sac.mint(&contributor, &goal);
+    client.contribute(&contributor, &goal);
+
+    env.ledger().set_timestamp(deadline + 1);
+    client.withdraw();
+
+    let token_client = token::Client::new(&env, &token_addr);
+    assert_eq!(token_client.balance(&creator), goal);
+    assert_eq!(token_client.balance(&platform_addr), 0);
+    assert_eq!(client.status(), Status::Successful);
+}
+
+#[test]
+fn all_rejected_milestones_sets_cancelled_and_allows_refund() {
+    let goal: i128 = 10_000;
+    let (_env, client, _creator, pledger) = setup_pledge_funded_campaign(goal);
+
+    client.vote_milestone(&pledger, &0u32, &false);
+    assert_eq!(
+        client.milestone(&0u32).unwrap().status,
+        MilestoneStatus::Rejected
+    );
+    assert_eq!(client.status(), Status::Cancelled);
+
     client.claim_milestone_refund(&pledger, &0u32);
     assert!(client.has_claimed_milestone_refund(&0u32, &pledger));
     assert_eq!(client.total_raised(), 0);

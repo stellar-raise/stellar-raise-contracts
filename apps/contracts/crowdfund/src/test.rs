@@ -841,3 +841,44 @@ fn test_current_milestone_returns_smallest_unmet_out_of_order() {
 
     assert_eq!(client.current_milestone(), 2_000_000);
 }
+
+#[test]
+fn test_new_campaign_getters_return_expected_state() {
+    let (env, client, platform_admin, creator, token_address, _token_client) = setup_env();
+    let deadline = env.ledger().timestamp() + 3600;
+    let platform = PlatformConfig {
+        address: platform_admin.clone(),
+        fee_bps: 250,
+    };
+    client.initialize(
+        &platform_admin,
+        &creator,
+        &token_address,
+        &1_000_000,
+        &deadline,
+        &1_000,
+        &Some(platform.clone()),
+        &None,
+        &None,
+        &7,
+    );
+
+    assert_eq!(client.creator(), creator);
+    assert_eq!(client.admin(), platform_admin);
+    let stored_cfg = client.platform_config().unwrap();
+    assert_eq!(stored_cfg.address, platform.address);
+    assert_eq!(stored_cfg.fee_bps, platform.fee_bps);
+    assert_eq!(client.token_decimals(), 7);
+    assert_eq!(client.total_pledged(), 0);
+    assert_eq!(client.stretch_goals().len(), 0);
+
+    let pledger = Address::generate(&env);
+    client.pledge(&pledger, &5_000);
+    assert_eq!(client.pledge_amount(&pledger), 5_000);
+    assert_eq!(client.total_pledged(), 5_000);
+
+    client.add_stretch_goal(&2_000_000);
+    let goals = client.stretch_goals();
+    assert_eq!(goals.len(), 1);
+    assert_eq!(goals.get(0).unwrap(), 2_000_000);
+}

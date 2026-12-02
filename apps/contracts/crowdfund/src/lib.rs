@@ -1823,6 +1823,60 @@ impl CrowdfundContract {
         env.storage().instance().get(&DataKey::NFTContract)
     }
 
+    /// Returns the campaign creator address.
+    pub fn creator(env: Env) -> Address {
+        extend_instance_ttl(&env);
+        env.storage().instance().get(&DataKey::Creator).unwrap()
+    }
+
+    /// Returns the campaign admin address.
+    pub fn admin(env: Env) -> Address {
+        extend_instance_ttl(&env);
+        env.storage().instance().get(&DataKey::Admin).unwrap()
+    }
+
+    /// Returns the optional platform fee configuration.
+    pub fn platform_config(env: Env) -> Option<PlatformConfig> {
+        extend_instance_ttl(&env);
+        env.storage().instance().get(&DataKey::PlatformConfig)
+    }
+
+    /// Returns the expected token decimals stored at initialization.
+    pub fn token_decimals(env: Env) -> u32 {
+        extend_instance_ttl(&env);
+        env.storage()
+            .instance()
+            .get(&DataKey::TokenDecimals)
+            .unwrap()
+    }
+
+    /// Returns the amount pledged (not yet collected) by `pledger`.
+    pub fn pledge_amount(env: Env, pledger: Address) -> i128 {
+        extend_instance_ttl(&env);
+        env.storage()
+            .persistent()
+            .get(&DataKey::Pledge(pledger))
+            .unwrap_or(0)
+    }
+
+    /// Returns the total amount currently pledged across all pledgers.
+    pub fn total_pledged(env: Env) -> i128 {
+        extend_instance_ttl(&env);
+        env.storage()
+            .instance()
+            .get(&DataKey::TotalPledged)
+            .unwrap_or(0)
+    }
+
+    /// Returns all configured stretch goal milestones.
+    pub fn stretch_goals(env: Env) -> Vec<i128> {
+        extend_instance_ttl(&env);
+        env.storage()
+            .instance()
+            .get(&DataKey::StretchGoals)
+            .unwrap_or_else(|| Vec::new(&env))
+    }
+
     /// Permissionless rent-extension heartbeat.
     ///
     /// Anyone may call `keep_alive` to bump the TTL of both the instance-storage

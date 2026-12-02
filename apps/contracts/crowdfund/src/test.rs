@@ -720,3 +720,124 @@ fn test_add_roadmap_item_accepts_max_length_description() {
 
     assert_eq!(client.roadmap().len(), 1);
 }
+
+#[test]
+fn test_initialize_rejects_min_contribution_above_goal() {
+    let (env, client, platform_admin, creator, token_address, _token_client) = setup_env();
+    let deadline = env.ledger().timestamp() + 3600;
+    let res = client.try_initialize(
+        &platform_admin,
+        &creator,
+        &token_address,
+        &100,
+        &deadline,
+        &101,
+        &None,
+        &None,
+        &None,
+        &7,
+    );
+    assert_eq!(
+        res.unwrap_err().unwrap(),
+        ContractError::InvalidMinContribution
+    );
+}
+
+#[test]
+fn test_initialize_rejects_oversized_bonus_goal_description() {
+    let (env, client, platform_admin, creator, token_address, _token_client) = setup_env();
+    let deadline = env.ledger().timestamp() + 3600;
+    let oversized = soroban_sdk::String::from_str(&env, &"b".repeat(257));
+    let res = client.try_initialize(
+        &platform_admin,
+        &creator,
+        &token_address,
+        &1000,
+        &deadline,
+        &10,
+        &None,
+        &Some(2000),
+        &Some(oversized),
+        &7,
+    );
+    assert_eq!(
+        res.unwrap_err().unwrap(),
+        ContractError::InvalidBonusGoalDescription
+    );
+}
+
+#[test]
+fn test_describe_init_error_and_retryable_codes() {
+    use crate::crowdfund_initialize_function::{describe_init_error, is_init_error_retryable};
+    assert_eq!(
+        describe_init_error(30),
+        "Token address does not implement SEP-41 interface"
+    );
+    assert_eq!(
+        describe_init_error(13),
+        "Bonus goal description exceeds maximum length"
+    );
+    assert!(is_init_error_retryable(30));
+    assert!(is_init_error_retryable(13));
+    assert!(!is_init_error_retryable(1));
+}
+
+#[test]
+fn test_pledge_zero_amount_rejected() {
+    let (env, client, _platform_admin, creator, token_address, _token_client) = setup_env();
+    let deadline = env.ledger().timestamp() + 3600;
+    default_init(&client, &creator, &token_address, deadline);
+
+    let pledger = Address::generate(&env);
+    let res = client.try_pledge(&pledger, &0);
+    assert_eq!(res.unwrap_err().unwrap(), ContractError::ZeroAmount);
+}
+
+#[test]
+#[should_panic(expected = "new_wasm_hash must not be all zeros")]
+fn test_upgrade_rejects_zero_wasm_hash() {
+    let (env, client, _platform_admin, creator, token_address, _token_client) = setup_env();
+    let deadline = env.ledger().timestamp() + 3600;
+    default_init(&client, &creator, &token_address, deadline);
+
+    let zero_hash = soroban_sdk::BytesN::from_array(&env, &[0u8; 32]);
+    let current_hash = soroban_sdk::BytesN::from_array(&env, &[1u8; 32]);
+    client.upgrade(&zero_hash, &current_hash);
+}
+
+#[test]
+fn test_roadmap_and_stretch_goal_rejected_when_cancelled() {
+    let (env, client, _platform_admin, creator, token_address, _token_client) = setup_env();
+    let deadline = env.ledger().timestamp() + 3600;
+    default_init(&client, &creator, &token_address, deadline);
+    client.cancel();
+
+    let desc = soroban_sdk::String::from_str(&env, "Late item");
+    assert_eq!(
+        client
+            .try_add_roadmap_item(&(env.ledger().timestamp() + 100), &desc)
+            .unwrap_err()
+            .unwrap(),
+        ContractError::CampaignNotActive
+    );
+    assert_eq!(
+        client
+            .try_add_stretch_goal(&2_000_000)
+            .unwrap_err()
+            .unwrap(),
+        ContractError::CampaignNotActive
+    );
+}
+
+#[test]
+fn test_current_milestone_returns_smallest_unmet_out_of_order() {
+    let (env, client, _platform_admin, creator, token_address, _token_client) = setup_env();
+    let deadline = env.ledger().timestamp() + 3600;
+    default_init(&client, &creator, &token_address, deadline);
+
+    client.add_stretch_goal(&5_000_000);
+    client.add_stretch_goal(&2_000_000);
+    client.add_stretch_goal(&3_500_000);
+
+    assert_eq!(client.current_milestone(), 2_000_000);
+}

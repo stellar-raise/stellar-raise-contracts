@@ -627,6 +627,10 @@ impl CrowdfundContract {
             return Err(ContractError::CampaignNotActive);
         }
 
+        if amount <= 0 {
+            return Err(ContractError::ZeroAmount);
+        }
+
         let min_contribution: i128 = env
             .storage()
             .instance()
@@ -639,6 +643,17 @@ impl CrowdfundContract {
         let deadline: u64 = env.storage().instance().get(&DataKey::Deadline).unwrap();
         if env.ledger().timestamp() > deadline {
             return Err(ContractError::CampaignEnded);
+        }
+
+        let token_address: Address = env.storage().instance().get(&DataKey::Token).unwrap();
+        let token_client = token::Client::new(&env, &token_address);
+        let stored_decimals: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TokenDecimals)
+            .unwrap();
+        if token_client.decimals() != stored_decimals {
+            return Err(ContractError::InvalidParameter);
         }
 
         let pledgers: Vec<Address> = env
@@ -657,9 +672,8 @@ impl CrowdfundContract {
         // Update the pledger's running total.
         let pledge_key = DataKey::Pledge(pledger.clone());
         let prev: i128 = env.storage().persistent().get(&pledge_key).unwrap_or(0);
-        env.storage()
-            .persistent()
-            .set(&pledge_key, &(prev + amount));
+        let new_pledge = prev.checked_add(amount).ok_or(ContractError::Overflow)?;
+        env.storage().persistent().set(&pledge_key, &new_pledge);
         bump_persistent(&env, &pledge_key);
 
         // Update the global total pledged.
@@ -668,9 +682,12 @@ impl CrowdfundContract {
             .instance()
             .get(&DataKey::TotalPledged)
             .unwrap_or(0);
+        let new_total_pledged = total_pledged
+            .checked_add(amount)
+            .ok_or(ContractError::Overflow)?;
         env.storage()
             .instance()
-            .set(&DataKey::TotalPledged, &(total_pledged + amount));
+            .set(&DataKey::TotalPledged, &new_total_pledged);
 
         // Track pledger address if new.
         let mut pledgers: Vec<Address> = env
@@ -1173,7 +1190,12 @@ impl CrowdfundContract {
         new_wasm_hash: soroban_sdk::BytesN<32>,
         current_wasm_hash: soroban_sdk::BytesN<32>,
     ) {
+        extend_instance_ttl(&env);
         let admin = admin_upgrade_mechanism::validate_admin_upgrade(&env);
+        assert!(
+            new_wasm_hash != soroban_sdk::BytesN::from_array(&env, &[0u8; 32]),
+            "new_wasm_hash must not be all zeros"
+        );
 
         // Store the current WASM hash as the rollback point before applying the upgrade.
         // This ensures we can always restore the previous working implementation.
@@ -1313,6 +1335,10 @@ impl CrowdfundContract {
 
     pub fn add_roadmap_item(env: Env, date: u64, description: String) -> Result<(), ContractError> {
         extend_instance_ttl(&env);
+        let status: Status = env.storage().instance().get(&DataKey::Status).unwrap();
+        if status != Status::Active {
+            return Err(ContractError::CampaignNotActive);
+        }
         let creator: Address = env.storage().instance().get(&DataKey::Creator).unwrap();
         creator.require_auth();
 
@@ -1383,6 +1409,10 @@ impl CrowdfundContract {
     /// informational semantics for backward compatibility.
     pub fn add_stretch_goal(env: Env, milestone: i128) -> Result<(), ContractError> {
         extend_instance_ttl(&env);
+        let status: Status = env.storage().instance().get(&DataKey::Status).unwrap();
+        if status != Status::Active {
+            return Err(ContractError::CampaignNotActive);
+        }
         let creator: Address = env.storage().instance().get(&DataKey::Creator).unwrap();
         creator.require_auth();
 
@@ -1431,13 +1461,14 @@ impl CrowdfundContract {
             .get(&DataKey::StretchGoals)
             .unwrap_or_else(|| Vec::new(&env));
 
+        let mut next: Option<i128> = None;
         for milestone in stretch_goals.iter() {
-            if total_raised < milestone {
-                return milestone;
+            if total_raised < milestone && next.is_none_or(|cur| milestone < cur) {
+                next = Some(milestone);
             }
         }
 
-        0
+        next.unwrap_or(0)
     }
 
     // ── Milestone-gated partial release ──────────────────────────────────────
@@ -1453,6 +1484,7 @@ impl CrowdfundContract {
         creator: Address,
         milestones: Vec<MilestoneInput>,
     ) -> Result<(), ContractError> {
+        extend_instance_ttl(&env);
         execute_propose_milestones(&env, creator, milestones)
     }
 
@@ -1464,12 +1496,14 @@ impl CrowdfundContract {
         milestone_id: u32,
         approve: bool,
     ) -> Result<(), ContractError> {
+        extend_instance_ttl(&env);
         execute_vote_milestone(&env, voter, milestone_id, approve)
     }
 
     /// Permissionlessly resolves a milestone whose voting window has closed
     /// without crossing either threshold. Silence resolves to `Rejected`.
     pub fn finalize_milestone_vote(env: Env, milestone_id: u32) -> Result<(), ContractError> {
+        extend_instance_ttl(&env);
         execute_finalize_milestone_vote(&env, milestone_id)
     }
 
@@ -1480,6 +1514,7 @@ impl CrowdfundContract {
         creator: Address,
         milestone_id: u32,
     ) -> Result<(), ContractError> {
+        extend_instance_ttl(&env);
         execute_release_milestone(&env, creator, milestone_id)
     }
 
@@ -1489,6 +1524,7 @@ impl CrowdfundContract {
         contributor: Address,
         milestone_id: u32,
     ) -> Result<(), ContractError> {
+        extend_instance_ttl(&env);
         execute_claim_milestone_refund(&env, contributor, milestone_id)
     }
 
@@ -1513,6 +1549,7 @@ impl CrowdfundContract {
         threshold: i128,
         jurisdiction: Symbol,
     ) -> Result<(), ContractError> {
+        extend_instance_ttl(&env);
         kyc_gate::execute_configure_kyc_gate(&env, admin, verifier, threshold, jurisdiction)
     }
 
@@ -1525,11 +1562,13 @@ impl CrowdfundContract {
         admin: Address,
         enabled: bool,
     ) -> Result<(), ContractError> {
+        extend_instance_ttl(&env);
         kyc_gate::execute_set_kyc_gate_enabled(&env, admin, enabled)
     }
 
     /// Returns this campaign's KYC gate configuration, if one has been set.
     pub fn kyc_gate_config(env: Env) -> Option<KycGateConfig> {
+        extend_instance_ttl(&env);
         kyc_gate::kyc_gate_config(&env)
     }
 
@@ -1539,12 +1578,14 @@ impl CrowdfundContract {
     /// fail on-chain with [`ContractError::KycRequired`], so the gate never
     /// surprises a backer as a failed transaction.
     pub fn kyc_gate_preview(env: Env, who: Address, amount: i128) -> bool {
+        extend_instance_ttl(&env);
         kyc_gate::would_pass_kyc_gate(&env, &who, amount)
     }
 
     /// Returns the full milestone schedule for this campaign (empty if none
     /// has been proposed).
     pub fn milestones(env: Env) -> Vec<Milestone> {
+        extend_instance_ttl(&env);
         env.storage()
             .instance()
             .get(&DataKey::Milestones)
@@ -1553,6 +1594,7 @@ impl CrowdfundContract {
 
     /// Returns a single milestone by id, if it exists.
     pub fn milestone(env: Env, milestone_id: u32) -> Option<Milestone> {
+        extend_instance_ttl(&env);
         let milestones: Vec<Milestone> = env
             .storage()
             .instance()
@@ -1564,6 +1606,7 @@ impl CrowdfundContract {
     /// Returns the frozen `total_raised` snapshot the milestone schedule is
     /// reconciled and voted against. `0` if no schedule has been proposed.
     pub fn milestone_basis(env: Env) -> i128 {
+        extend_instance_ttl(&env);
         env.storage()
             .instance()
             .get(&DataKey::MilestoneBasis)
@@ -1572,6 +1615,7 @@ impl CrowdfundContract {
 
     /// Returns `true` if `voter` has already voted on the given milestone.
     pub fn has_voted_milestone(env: Env, milestone_id: u32, voter: Address) -> bool {
+        extend_instance_ttl(&env);
         env.storage()
             .persistent()
             .has(&DataKey::MilestoneVote(MilestoneVoteKey {
@@ -1583,6 +1627,7 @@ impl CrowdfundContract {
     /// Returns `true` if `contributor` has already claimed their pro-rata
     /// refund for the given (rejected) milestone.
     pub fn has_claimed_milestone_refund(env: Env, milestone_id: u32, contributor: Address) -> bool {
+        extend_instance_ttl(&env);
         env.storage()
             .persistent()
             .get(&DataKey::MilestoneRefundClaimed(MilestoneRefundKey {
@@ -1594,6 +1639,7 @@ impl CrowdfundContract {
 
     /// Returns the campaign's current status.
     pub fn status(env: Env) -> Status {
+        extend_instance_ttl(&env);
         env.storage().instance().get(&DataKey::Status).unwrap()
     }
 

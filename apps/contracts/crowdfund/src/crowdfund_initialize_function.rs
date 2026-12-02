@@ -88,12 +88,20 @@ fn validate_init_params(env: &Env, params: &InitParams) -> Result<(), ContractEr
     validate_goal(params.goal).map_err(|_| ContractError::InvalidGoal)?;
     validate_min_contribution(params.min_contribution)
         .map_err(|_| ContractError::InvalidMinContribution)?;
+    if params.min_contribution > params.goal {
+        return Err(ContractError::InvalidMinContribution);
+    }
     validate_deadline(env.ledger().timestamp(), params.deadline)
         .map_err(|_| ContractError::DeadlineTooSoon)?;
     if let Some(ref config) = params.platform_config {
         validate_platform_fee(config.fee_bps).map_err(|_| ContractError::InvalidPlatformFee)?;
     }
     validate_bonus_goal(params.bonus_goal, params.goal)?;
+    if let Some(ref desc) = params.bonus_goal_description {
+        if !crate::contract_state_size::validate_bonus_goal_description(desc) {
+            return Err(ContractError::InvalidBonusGoalDescription);
+        }
+    }
     validate_token_address(env, &params.token)?;
     Ok(())
 }
@@ -240,15 +248,16 @@ pub fn describe_init_error(code: u32) -> &'static str {
         10 => "Deadline must be at least 60 seconds in the future",
         11 => "Platform fee must be below 100% (10,000 bps)",
         12 => "Bonus goal must be strictly greater than the primary goal",
-        19 => "Token address does not implement SEP-41 interface",
+        13 => "Bonus goal description exceeds maximum length",
+        30 => "Token address does not implement SEP-41 interface",
         _ => "Unknown initialization error",
     }
 }
 
 /// Returns `true` if the error is a correctable input error that can be retried.
 ///
-/// `AlreadyInitialized` (1) is permanent; all validation errors (8–12, 19) are retryable.
+/// `AlreadyInitialized` (1) is permanent; all validation errors (8–13, 30) are retryable.
 #[inline]
 pub fn is_init_error_retryable(code: u32) -> bool {
-    matches!(code, 8..=12 | 19)
+    matches!(code, 8..=13 | 30)
 }

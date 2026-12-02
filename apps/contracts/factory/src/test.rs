@@ -623,3 +623,53 @@ fn test_create_campaign_applies_custom_platform_config() {
     assert_eq!(token_client.balance(&platform), 50);
     assert_eq!(token_client.balance(&creator), 950);
 }
+
+#[test]
+fn test_create_campaign_emits_campaign_created_event() {
+    use soroban_sdk::{
+        testutils::Events as _,
+        xdr::{ContractEventBody, ScString, ScVal},
+        TryFromVal, Val,
+    };
+
+    let (env, factory_id, _admin, wasm_hash) = setup_factory(true);
+    let factory = FactoryContractClient::new(&env, &factory_id);
+    let creator = Address::generate(&env);
+    let (token_address, _) = create_token_contract(&env, &creator);
+    let goal = 10_000i128;
+    let deadline = env.ledger().timestamp() + 3600;
+
+    let campaign_addr = create_campaign_with_params(
+        &factory,
+        &creator,
+        &token_address,
+        &wasm_hash,
+        goal,
+        deadline,
+        1_000,
+        None,
+        None,
+        None,
+    );
+
+    let ns_str = ScVal::String(ScString("factory".try_into().unwrap()));
+    let act_str = ScVal::String(ScString("campaign_created".try_into().unwrap()));
+    let all_events = env.events().all();
+    let found = all_events.events().iter().any(|e| {
+        let ContractEventBody::V0(body) = &e.body;
+        if body.topics.len() != 2 || body.topics[0] != ns_str || body.topics[1] != act_str {
+            return false;
+        }
+        let data_val = Val::try_from_val(&env, &body.data).unwrap();
+        let payload = <(Address, Address, Address, i128, u64)>::try_from_val(&env, &data_val).ok();
+        payload
+            == Some((
+                campaign_addr.clone(),
+                creator.clone(),
+                token_address.clone(),
+                goal,
+                deadline,
+            ))
+    });
+    assert!(found, "expected (factory, campaign_created) event");
+}

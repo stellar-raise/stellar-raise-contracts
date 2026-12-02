@@ -120,7 +120,8 @@ stellar contract invoke \
   --min_contribution "$MIN_CONTRIBUTION" \
   --platform_config "null" \
   --bonus_goal "null" \
-  --bonus_goal_description "null" || {
+  --bonus_goal_description "null" \
+  --expected_token_decimals "7" || {
   echo "ERROR: 'stellar contract invoke initialize' failed (exit $?)." >&2
   echo "Command: $INIT_CMD" >&2
   exit 5

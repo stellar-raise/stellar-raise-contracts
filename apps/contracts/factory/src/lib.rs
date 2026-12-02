@@ -70,6 +70,15 @@ pub enum CampaignStatus {
     Flagged,
 }
 
+const LEDGER_THRESHOLD: u32 = 100_000;
+const LEDGER_BUMP_AMOUNT: u32 = 535_000;
+
+fn extend_instance_ttl(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(LEDGER_THRESHOLD, LEDGER_BUMP_AMOUNT);
+}
+
 #[contract]
 pub struct FactoryContract;
 
@@ -109,6 +118,9 @@ impl FactoryContract {
         bonus_goal_description: Option<String>,
     ) -> Address {
         creator.require_auth();
+        extend_instance_ttl(&env);
+        let creator_for_event = creator.clone();
+        let token_for_event = token.clone();
 
         // Derive a salt from how many campaigns this creator has already
         // deployed through this factory. `env.deployer().with_address`
@@ -172,6 +184,17 @@ impl FactoryContract {
             .instance()
             .set(&DataKey::Campaigns, &campaigns);
 
+        env.events().publish(
+            ("factory", "campaign_created"),
+            (
+                deployed_address.clone(),
+                creator_for_event,
+                token_for_event,
+                goal,
+                deadline,
+            ),
+        );
+
         deployed_address
     }
 
@@ -182,6 +205,7 @@ impl FactoryContract {
     /// `active_campaigns_page` for a front-end listing, or `campaigns_page`
     /// if you need the raw log without loading it all in one call.
     pub fn campaigns(env: Env) -> Vec<Address> {
+        extend_instance_ttl(&env);
         env.storage()
             .instance()
             .get(&DataKey::Campaigns)
@@ -191,6 +215,7 @@ impl FactoryContract {
     /// Returns the total number of deployed campaigns (including flagged
     /// ones — see `campaigns`).
     pub fn campaign_count(env: Env) -> u32 {
+        extend_instance_ttl(&env);
         let campaigns: Vec<Address> = env
             .storage()
             .instance()
@@ -205,6 +230,7 @@ impl FactoryContract {
     /// (including flagged/cancelled/expired entries). Out-of-range offsets
     /// or a zero limit return an empty page rather than panicking.
     pub fn campaigns_page(env: Env, offset: u32, limit: u32) -> Vec<Address> {
+        extend_instance_ttl(&env);
         let campaigns: Vec<Address> = env
             .storage()
             .instance()
@@ -229,6 +255,7 @@ impl FactoryContract {
     /// flagged or unflagged over time. This scans the registry from the
     /// start on every call, so keep `offset` reasonably small.
     pub fn active_campaigns_page(env: Env, offset: u32, limit: u32) -> Vec<Address> {
+        extend_instance_ttl(&env);
         let campaigns: Vec<Address> = env
             .storage()
             .instance()
@@ -263,6 +290,7 @@ impl FactoryContract {
     /// # Panics
     /// * If `campaign` is not registered with this factory.
     pub fn campaign_status(env: Env, campaign: Address) -> CampaignStatus {
+        extend_instance_ttl(&env);
         let campaigns: Vec<Address> = env
             .storage()
             .instance()
@@ -288,6 +316,7 @@ impl FactoryContract {
         }
         admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
+        extend_instance_ttl(&env);
     }
 
     /// Returns the platform moderator address.
@@ -295,6 +324,7 @@ impl FactoryContract {
     /// # Panics
     /// * If the factory has not been initialized.
     pub fn admin(env: Env) -> Address {
+        extend_instance_ttl(&env);
         env.storage()
             .instance()
             .get(&DataKey::Admin)
@@ -325,6 +355,7 @@ impl FactoryContract {
         campaign: Address,
         status: CampaignStatus,
     ) {
+        extend_instance_ttl(&env);
         let stored_admin = Self::admin(env.clone());
         if stored_admin != admin {
             panic!("unauthorized: caller is not the factory admin");

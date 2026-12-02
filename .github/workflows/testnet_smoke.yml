@@ -79,7 +79,11 @@ jobs:
             --token CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC \
             --goal 1000 \
             --deadline $DEADLINE \
-            --min_contribution 1
+            --min_contribution 1 \
+            --platform_config null \
+            --bonus_goal null \
+            --bonus_goal_description null \
+            --expected_token_decimals 7
 
       - name: Assert campaign goal is set
         run: |
